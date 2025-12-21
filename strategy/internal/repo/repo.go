@@ -2,7 +2,6 @@ package repo
 
 import (
 	"context"
-
 	"strategy/internal/domain"
 )
 

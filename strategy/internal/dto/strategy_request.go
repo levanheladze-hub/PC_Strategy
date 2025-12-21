@@ -1,15 +1,9 @@
 package dto
 
-// StrategyRequestDTO — агрегат входных данных:
-// - Header: данные из HTTP header
-// - Body: данные из JSON body
-type StrategyRequestDTO struct {
-	Header StrategyHeaderDTO
-	Body   StrategyRequestBody
-}
+// ===== ROOT =====
 
-type StrategyHeaderDTO struct {
-	UUID string
+type StrategyRequestDTO struct {
+	Request StrategyRequestBody `json:"request"`
 }
 
 // ===== BODY =====
@@ -23,10 +17,12 @@ type StrategyRequestBody struct {
 	ExternalData   ExternalData  `json:"externalData"`
 }
 
+// ===== APPLICATION =====
+
 type Application struct {
 	AppDate         string          `json:"appDate"`
 	AppNumber       string          `json:"appNumber"`
-	EntityId        string          `json:"entityId"`
+	EntityID        string          `json:"entityId"`
 	FlagSpecApp     bool            `json:"flagSpecApp"`
 	Amount          float64         `json:"amount"`
 	Currency        string          `json:"currency"`
@@ -43,12 +39,14 @@ type Product struct {
 	AskProductCode string `json:"askProductCode"`
 }
 
+// ===== PARTICIPANTS =====
+
 type Participants struct {
 	Participant []Participant `json:"participant"`
 }
 
 type Participant struct {
-	IDEPK            string        `json:"idEPK"` // строго string
+	IDEPK            string        `json:"idEPK"`
 	NaturalPerson    NaturalPerson `json:"naturalPerson"`
 	Income           float64       `json:"income"`
 	BorrowerCategory string        `json:"borrowerCategory"`
@@ -66,12 +64,16 @@ type PersonData struct {
 	BirthDate  string `json:"birthDate"`
 }
 
+// ===== CATALOG =====
+
 type CatalogItem struct {
 	ProductCode string `json:"productCode"`
 	ProductType int    `json:"productType"`
 	MinTerm     int    `json:"minTerm"`
 	MaxTerm     int    `json:"maxTerm"`
 }
+
+// ===== EXTERNAL =====
 
 type ExternalData struct {
 	IncomeService map[string]interface{} `json:"incomeService"`

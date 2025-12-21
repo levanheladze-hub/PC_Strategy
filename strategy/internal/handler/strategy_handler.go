@@ -17,7 +17,10 @@ type StrategyHandler struct {
 	log *utils.Logger
 }
 
-func NewStrategyHandler(svc *service.StrategyService, log *utils.Logger) *StrategyHandler {
+func NewStrategyHandler(
+	svc *service.StrategyService,
+	log *utils.Logger,
+) *StrategyHandler {
 	return &StrategyHandler{
 		svc: svc,
 		log: log,
@@ -25,55 +28,56 @@ func NewStrategyHandler(svc *service.StrategyService, log *utils.Logger) *Strate
 }
 
 func (h *StrategyHandler) Calculate(w http.ResponseWriter, r *http.Request) {
-	h.log.Info("CALCULATE handler started")
+	// UUID из header
+	uuid := r.Header.Get("UUID")
+	ctx := utils.WithUUID(r.Context(), uuid)
 
-	// 1. Читаем raw JSON
+	h.log.Info("CALCULATE handler started",
+		zap.String("uuid", uuid),
+	)
+
+	// Read raw body
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
-		h.log.Error("failed to read body", zap.Error(err))
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 
-	// 2. Парсим DTO
+	// DTO
 	var req dto.StrategyRequestDTO
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		h.log.Error("failed to unmarshal request", zap.Error(err))
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
 
-	// 3. DTO → DOMAIN
-	input := utils.StrategyInputFromDTO(req)
+	// DTO → DOMAIN
+	input := utils.StrategyInputFromDTO(req, uuid)
 
-	h.log.Info("request mapped to domain",
-		zap.String("appNumber", input.Application.AppNumber),
-	)
-
-	// 4. Вызов сервиса
-	result, err := h.svc.Calculate(
-		r.Context(),
-		input,
-		bodyBytes, // 💥 оригинальный JSON
-	)
+	// Call service
+	result, err := h.svc.Calculate(ctx, input, bodyBytes)
 	if err != nil {
-		h.log.Error("calculation failed", zap.Error(err))
+		h.log.Error("calculation failed",
+			zap.String("uuid", uuid),
+			zap.Error(err),
+		)
 		http.Error(w, "calculation failed", http.StatusInternalServerError)
 		return
 	}
 
-	// 5. DOMAIN → DTO
+	// DOMAIN → DTO
 	responseDTO := utils.StrategyOutputToDTO(*result)
 
-	// 6. Ответ
+	// Response
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("UUID", result.GlobalID)
+
 	if err := json.NewEncoder(w).Encode(responseDTO); err != nil {
-		h.log.Error("failed to encode response", zap.Error(err))
-		http.Error(w, "response encode error", http.StatusInternalServerError)
+		http.Error(w, "encode error", http.StatusInternalServerError)
 		return
 	}
 
 	h.log.Info("CALCULATE handler finished",
+		zap.String("uuid", result.GlobalID),
 		zap.String("appNumber", responseDTO.AppNumber),
 		zap.Int("decisionsCount", len(responseDTO.Decisions)),
 	)
