@@ -1,6 +1,20 @@
-package domain
+package dto
 
-type StrategyRequest struct {
+// StrategyRequestDTO — агрегат входных данных:
+// - Header: данные из HTTP header
+// - Body: данные из JSON body
+type StrategyRequestDTO struct {
+	Header StrategyHeaderDTO
+	Body   StrategyRequestBody
+}
+
+type StrategyHeaderDTO struct {
+	UUID string
+}
+
+// ===== BODY =====
+
+type StrategyRequestBody struct {
 	Application    Application   `json:"application"`
 	Participants   Participants  `json:"participants"`
 	Expense        float64       `json:"expense"`
@@ -34,6 +48,7 @@ type Participants struct {
 }
 
 type Participant struct {
+	IDEPK            string        `json:"idEPK"` // строго string
 	NaturalPerson    NaturalPerson `json:"naturalPerson"`
 	Income           float64       `json:"income"`
 	BorrowerCategory string        `json:"borrowerCategory"`
