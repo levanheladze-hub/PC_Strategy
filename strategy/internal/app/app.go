@@ -2,8 +2,10 @@ package app
 
 import (
 	"log"
+	"strategy/internal/clients"
 	"strategy/internal/config"
 	"strategy/internal/handler"
+	"strategy/internal/repo"
 	"strategy/internal/server"
 	"strategy/internal/service"
 	"strategy/internal/utils"
@@ -24,42 +26,33 @@ type App struct {
 //   - создаёт handler (API-слой)
 //   - создаёт HTTP сервер с маршрутизатором
 func NewApp() (*App, error) {
-
-	// 1. Загружаем конфигурацию сервиса
-	// Обычно здесь читается config.yaml, env-переменные и т.п.
-	// В нашем случае Load просто возвращает порт ":8080".
+	// config
 	cfg, err := config.Load()
 	if err != nil {
-		// На этом этапе у нас ещё нет zap-логгера,
-		// поэтому используем стандартный log.Printf,
-		// чтобы не потерять информацию в логах.
 		log.Printf("failed to load config: %v", err)
-
-		// Если конфиг не загрузился → приложение не может стартовать.
 		return nil, err
 	}
 
-	// 2. Инициализируем логгер (zap)
-	// Логгер теперь можно передавать в сервисы, хендлеры, сервер.
-	log := utils.NewLogger()
+	// logger
+	logger := utils.NewLogger()
 
-	// 3. Создаём слой бизнес-логики (сервис стратегии)
-	// Он будет обрабатывать входные данные, вызывать внешние сервисы,
-	// вычислять DTI/PTI, потенциал, правила и т.д.
-	strategyService := service.NewStrategyService(log)
+	// stub clients
+	incomeClient := clients.NewStubIncomeClient(logger)
+	fsClient := clients.NewStubFeatureStoreClient(logger)
+	bkiClient := clients.NewStubBKIClient(logger)
 
-	// 4. Создаём API-слой — handler
-	// Handler принимает HTTP запросы, парсит JSON и вызывает service.
-	h := handler.NewStrategyHandler(strategyService, log)
+	// пока репозитория нет — пробрасываем nil
+	var calculationRepo repo.CalculationRepository
 
-	// 5. Создаём HTTP-сервер
-	// Внутри него:
-	//   - chi router
-	//   - middleware
-	//   - регистрация маршрутов
-	httpServer := server.NewHTTPServer(cfg, h, log)
+	// service
+	strategyService := service.NewStrategyService(logger, incomeClient, fsClient, bkiClient, calculationRepo)
 
-	// Возвращаем полностью собранное приложение
+	// handler
+	h := handler.NewStrategyHandler(strategyService, logger)
+
+	// http server
+	httpServer := server.NewHTTPServer(cfg, h, logger)
+
 	return &App{server: httpServer}, nil
 }
 
