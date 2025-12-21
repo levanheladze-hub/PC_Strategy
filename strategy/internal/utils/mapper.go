@@ -5,51 +5,49 @@ import (
 	"strategy/internal/dto"
 )
 
-// маппим DTO → DOMAIN, используется в хэндлере
-func StrategyInputFromDTO(req dto.StrategyRequestDTO) domain.StrategyInput {
-	body := req.Body
+func StrategyInputFromDTO(
+	req dto.StrategyRequestDTO,
+	uuid string, // из HTTP header
+) domain.StrategyInput {
 
-	return domain.StrategyInput{
-		GlobalID: req.Header.UUID,
-		Application: domain.Application{
-			AppNumber:      body.Application.AppNumber,
-			EntityID:       body.Application.EntityId,
-			FlagSpecApp:    body.Application.FlagSpecApp,
-			Amount:         body.Application.Amount,
-			Currency:       body.Application.Currency,
-			AskProductCode: body.Application.AskRequirements.AskProduct.AskProductCode,
-			AskProductType: body.Application.AskRequirements.AskProduct.AskProductType,
-			AskCreditTerm:  body.Application.AskRequirements.AskCreditPeriod,
-		},
-		Participants:   mapParticipants(body.Participants),
-		Expense:        body.Expense,
-		ProductCatalog: mapCatalog(body.ProductCatalog),
+	body := req.Request
+
+	input := domain.StrategyInput{
+		GlobalID: uuid,
+		Expense:  body.Expense,
 	}
-}
 
-// Вспомогательные функции для маппинга DTO → DOMAIN
-func mapParticipants(p dto.Participants) []domain.Participant {
-	result := make([]domain.Participant, 0, len(p.Participant))
-	for _, part := range p.Participant {
-		result = append(result, domain.Participant{
-			IDEPK:  part.IDEPK,
-			Income: part.Income,
+	// ===== APPLICATION =====
+	input.Application = domain.Application{
+		AppNumber:      body.Application.AppNumber,
+		EntityID:       body.Application.EntityID,
+		FlagSpecApp:    body.Application.FlagSpecApp,
+		Amount:         body.Application.Amount,
+		Currency:       body.Application.Currency,
+		AskProductCode: body.Application.AskRequirements.AskProduct.AskProductCode,
+		AskProductType: body.Application.AskRequirements.AskProduct.AskProductType,
+		AskCreditTerm:  body.Application.AskRequirements.AskCreditPeriod,
+	}
+
+	// ===== PARTICIPANTS =====
+	for _, p := range body.Participants.Participant {
+		input.Participants = append(input.Participants, domain.Participant{
+			IDEPK:  p.IDEPK,
+			Income: p.Income,
 		})
 	}
-	return result
-}
 
-func mapCatalog(items []dto.CatalogItem) []domain.CatalogItem {
-	result := make([]domain.CatalogItem, 0, len(items))
-	for _, item := range items {
-		result = append(result, domain.CatalogItem{
-			ProductCode: item.ProductCode,
-			ProductType: item.ProductType,
-			MinTerm:     item.MinTerm,
-			MaxTerm:     item.MaxTerm,
+	// ===== CATALOG =====
+	for _, c := range body.ProductCatalog {
+		input.ProductCatalog = append(input.ProductCatalog, domain.CatalogItem{
+			ProductCode: c.ProductCode,
+			ProductType: c.ProductType,
+			MinTerm:     c.MinTerm,
+			MaxTerm:     c.MaxTerm,
 		})
 	}
-	return result
+
+	return input
 }
 
 // маппим DOMAIN → DTO (ответ)

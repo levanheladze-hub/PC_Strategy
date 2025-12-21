@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strategy/internal/repo"
 	"time"
 
 	"strategy/internal/clients"
 	"strategy/internal/domain"
+	"strategy/internal/repo"
 	"strategy/internal/utils"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -19,12 +20,9 @@ type StrategyService struct {
 	incomeClient       clients.IncomeClient
 	featureStoreClient clients.FeatureStoreClient
 	bkiClient          clients.BKIClient
-	repo               repo.CalculationRepository // может быть nil пока нет реализации
+	repo               repo.CalculationRepository
 }
 
-// NewStrategyService — конструктор с внедрением зависимостей.
-// Для реального продакшена сюда будем передавать реальные клиенты и репо.
-// Пока в app.go мы можем подложить заглушки.
 func NewStrategyService(
 	log *utils.Logger,
 	income clients.IncomeClient,
@@ -41,72 +39,110 @@ func NewStrategyService(
 	}
 }
 
-// Calculate — основной метод стратегии.
-// 1. Получает внешние данные
-// 2. Считает DTI/PTI
-// 3. Формирует решение по продуктам
-// 4. Отдаёт результат наверх и (опционально) сохраняет в репо
+// Calculate — основной метод стратегии
 func (s *StrategyService) Calculate(
 	ctx context.Context,
 	input domain.StrategyInput,
-	rawRequest []byte, // ⬅️ оригинальный JSON (понадобится дальше)
+	rawRequest []byte,
 ) (*domain.StrategyOutput, error) {
 
+	reqUUID := utils.UUIDFromContext(ctx)
+
+	// === UUID GUARANTEE ===
+	if input.GlobalID == "" {
+		input.GlobalID = uuid.NewString()
+		reqUUID = input.GlobalID
+		ctx = utils.WithUUID(ctx, reqUUID)
+
+		s.log.Info("UUID generated",
+			zap.String("uuid", reqUUID),
+		)
+	}
+
 	s.log.Info("StrategyService.Calculate started",
+		zap.String("uuid", reqUUID),
 		zap.String("appNumber", input.Application.AppNumber),
 	)
 
 	entityID := input.Application.EntityID
 
-	// 1. Получаем данные из внешних систем
+	// === external data ===
 	income, err := s.incomeClient.GetIncome(ctx, entityID)
 	if err != nil {
-		s.log.Error("income client failed", zap.Error(err))
+		s.log.Error("income client failed",
+			zap.String("uuid", reqUUID),
+			zap.Error(err),
+		)
 		return nil, fmt.Errorf("income client: %w", err)
 	}
 
 	features, err := s.featureStoreClient.GetFeatures(ctx, entityID)
 	if err != nil {
-		s.log.Error("feature store client failed", zap.Error(err))
+		s.log.Error("feature store client failed",
+			zap.String("uuid", reqUUID),
+			zap.Error(err),
+		)
 		return nil, fmt.Errorf("feature store client: %w", err)
 	}
 
 	score, err := s.bkiClient.GetScore(ctx, entityID)
 	if err != nil {
-		s.log.Error("bki client failed", zap.Error(err))
+		s.log.Error("bki client failed",
+			zap.String("uuid", reqUUID),
+			zap.Error(err),
+		)
 		return nil, fmt.Errorf("bki client: %w", err)
 	}
 
 	s.log.Info("external data loaded",
+		zap.String("uuid", reqUUID),
 		zap.Float64("income", income),
 		zap.Int("bkiScore", score),
 		zap.Any("features", features),
 	)
 
-	// 2. Формируем результат
+	// === result ===
 	result := &domain.StrategyOutput{
+		GlobalID:  reqUUID,
 		AppNumber: input.Application.AppNumber,
 	}
 
-	// 3. Считаем решения
+	// === decisions ===
 	if input.Application.FlagSpecApp {
-		decision := s.evaluateMainProduct(input, income)
-		result.Decisions = append(result.Decisions, decision)
+		result.Decisions = append(
+			result.Decisions,
+			s.evaluateMainProduct(input, income),
+		)
 	} else {
 		for _, item := range input.ProductCatalog {
-			decision := s.evaluateCatalogProduct(input, income, item)
-			result.Decisions = append(result.Decisions, decision)
+			result.Decisions = append(
+				result.Decisions,
+				s.evaluateCatalogProduct(input, income, item),
+			)
 		}
 	}
 
 	s.log.Info("StrategyService.Calculate finished",
+		zap.String("uuid", reqUUID),
 		zap.Int("decisionsCount", len(result.Decisions)),
 	)
+
+	// === save result (optional) ===
+	if err := s.saveResult(ctx, input, *result, rawRequest); err != nil {
+		s.log.Error("failed to save result",
+			zap.String("uuid", reqUUID),
+			zap.Error(err),
+		)
+	}
 
 	return result, nil
 }
 
-// evaluateProduct — расчёт для главного продукта из заявки
+// =====================
+// PRODUCT CALCULATIONS
+// =====================
+
+// evaluateMainProduct — расчёт для главного продукта из заявки
 func (s *StrategyService) evaluateMainProduct(
 	input domain.StrategyInput,
 	income float64,
@@ -159,7 +195,10 @@ func (s *StrategyService) evaluateCatalogProduct(
 	}
 }
 
-// saveResult — отдельный метод, который передаёт результат в репо-слой
+// =====================
+// SAVE RESULT
+// =====================
+
 func (s *StrategyService) saveResult(
 	ctx context.Context,
 	input domain.StrategyInput,
@@ -168,13 +207,14 @@ func (s *StrategyService) saveResult(
 ) error {
 
 	if s.repo == nil {
-		s.log.Info("repo is nil, skip saving result")
+		s.log.Info("repo is nil, skip saving result",
+			zap.String("uuid", input.GlobalID),
+		)
 		return nil
 	}
 
 	respJSON, err := json.Marshal(output)
 	if err != nil {
-		s.log.Error("failed to marshal response", zap.Error(err))
 		return err
 	}
 
@@ -187,6 +227,7 @@ func (s *StrategyService) saveResult(
 	}
 
 	s.log.Info("saving calculation",
+		zap.String("uuid", input.GlobalID),
 		zap.String("appNumber", calc.AppNumber),
 	)
 

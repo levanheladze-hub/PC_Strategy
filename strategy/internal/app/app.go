@@ -1,7 +1,11 @@
 package app
 
 import (
+	"context"
 	"log"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"strategy/internal/clients"
 	"strategy/internal/config"
 	"strategy/internal/handler"
@@ -11,21 +15,14 @@ import (
 	"strategy/internal/utils"
 )
 
-// App — это корневая структура приложения.
-// В ней мы храним то, что нужно для запуска микросервиса.
-// Сейчас это только HTTP сервер.
 type App struct {
 	server *server.HTTPServer
 }
 
-// NewApp — фабрика, создающая приложение со всеми зависимостями.
-// Это главный «конструктор» микросервиса, который:
-//   - загружает конфиг
-//   - создаёт логгер
-//   - создаёт сервис (бизнес-логику)
-//   - создаёт handler (API-слой)
-//   - создаёт HTTP сервер с маршрутизатором
 func NewApp() (*App, error) {
+	// root context — ТОЛЬКО для инициализации
+	ctx := context.Background()
+
 	// config
 	cfg, err := config.Load()
 	if err != nil {
@@ -36,32 +33,42 @@ func NewApp() (*App, error) {
 	// logger
 	logger := utils.NewLogger()
 
-	// stub clients
+	// clients (пока stub)
 	incomeClient := clients.NewStubIncomeClient(logger)
 	fsClient := clients.NewStubFeatureStoreClient(logger)
 	bkiClient := clients.NewStubBKIClient(logger)
 
-	// пока репозитория нет — пробрасываем nil
+	// ===== REPOSITORY =====
 	var calculationRepo repo.CalculationRepository
 
-	// service
-	strategyService := service.NewStrategyService(logger, incomeClient, fsClient, bkiClient, calculationRepo)
+	if cfg.Postgres.Enabled {
+		pool, err := pgxpool.New(ctx, cfg.Postgres.DSN)
+		if err != nil {
+			return nil, err
+		}
+		calculationRepo = repo.NewPostgresCalculationRepository(pool)
+	} else {
+		calculationRepo = repo.NewStubCalculationRepository()
+	}
 
-	// handler
+	// ===== SERVICE =====
+	strategyService := service.NewStrategyService(
+		logger,
+		incomeClient,
+		fsClient,
+		bkiClient,
+		calculationRepo,
+	)
+
+	// ===== HANDLER =====
 	h := handler.NewStrategyHandler(strategyService, logger)
 
-	// http server
+	// ===== HTTP SERVER =====
 	httpServer := server.NewHTTPServer(cfg, h, logger)
 
 	return &App{server: httpServer}, nil
 }
 
-// Run — запуск приложения
-// Вызывает Start() у HTTP сервера.
-// Start:
-//   - регистрирует middleware
-//   - регистрирует маршруты
-//   - блокирует поток, слушая порт
 func (a *App) Run() error {
 	return a.server.Start()
 }
